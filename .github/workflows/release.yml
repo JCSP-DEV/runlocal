@@ -1,0 +1,50 @@
+# Publishes the version in Cargo.toml, already compiled: Actions > Release > Run workflow. Raise the version there first.
+name: Release
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo test --release --locked
+      - run: node tests/lang.js
+      # With everything inside: the same file runs on every supported system.
+      - run: cargo rustc --release --locked -- -C target-feature=+crt-static
+      - run: mv target/release/runlocal "runlocal-$(uname -m)"
+      - name: Install it on a clean server
+        run: |
+          printf 'FROM debian:13\nRUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2\n' | docker build -t clean -
+          docker run -d --name clean --privileged --tmpfs /run --tmpfs /run/lock -v "$PWD:/r" clean /sbin/init
+          sleep 5
+          docker exec clean /r/install.sh mariadb
+          sleep 5
+          docker exec clean systemctl is-active runlocal runlocal-web nginx mariadb php8.4-fpm fail2ban
+          docker exec clean bash -c 'runlocal link >/dev/null && openssl s_client -connect 127.0.0.1:8443 </dev/null 2>/dev/null | grep -q "CN *= *RunLocal"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.runner }}
+          path: runlocal-*
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir runlocal && mv built/runlocal-* runlocal/ && cp install.sh README.md LICENSE runlocal/ && chmod +x runlocal/runlocal-*
+          tar -czf runlocal.tar.gz runlocal
+          gh release create "v$version" runlocal.tar.gz --target "$GITHUB_SHA" --title "RunLocal $version" --generate-notes

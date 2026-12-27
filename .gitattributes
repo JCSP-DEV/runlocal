@@ -1,0 +1,2 @@
+# Linux reads these files: Windows line endings break the scripts and the list of packages.
+* text=auto eol=lf

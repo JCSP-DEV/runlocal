@@ -1,0 +1,26 @@
+services:
+  runlocal:
+    build:
+      context: .
+      args:   # mariadb, mysql or postgresql. To change it later, start with empty volumes: they do not read each other's files.
+        DATABASE: ${DATABASE:-mariadb}
+    hostname: runlocal
+    privileged: true   # systemd and the firewall need it: only for your own computer
+    restart: unless-stopped
+    tmpfs: [/run, /run/lock]
+    ports:             # reachable from this computer only
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+    volumes:
+      - runlocal:/var/lib/runlocal
+      - home:/home
+      - mysql:/var/lib/mysql   # MariaDB too
+      - postgresql:/var/lib/postgresql
+      - letsencrypt:/etc/letsencrypt
+volumes:
+  runlocal:
+  home:
+  mysql:
+  postgresql:
+  letsencrypt:
